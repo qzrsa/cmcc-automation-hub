@@ -22,10 +22,13 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY cmcc_*.py ./
 COPY cmcc_app/ ./cmcc_app/
+COPY liaoning/ ./liaoning/
+COPY fixtures/ ./fixtures/
+COPY flow.js ./
 
-LABEL org.opencontainers.image.title="CMCC Daily" \
-      org.opencontainers.image.version="1.6.10" \
-      org.opencontainers.image.description="Self-hosted CMCC check-in dashboard based on yupaiLy/cmcc-auto-checkin"
+LABEL org.opencontainers.image.title="CMCC Automation Hub" \
+      org.opencontainers.image.version="2.0.0" \
+      org.opencontainers.image.description="Self-hosted CMCC dashboard merging yupaiLy scripts, mli84 session/flow and Rain520 web app"
 
 # The bootstrap repairs only the data mount and drops to PUID/PGID before serving.
 USER 0:0

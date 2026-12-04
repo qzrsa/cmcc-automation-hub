@@ -43,6 +43,17 @@ def begin(part):
         value["active"] = part
 
 
+def mark_task(task, state="success", reason="ok"):
+    """仅供新增活动脚本直接调用。
+
+    仅当 worker 正以该任务运行时记录结果；被主签到脚本以 --seed/--gold 串联
+    调用时当前任务仍是 sign，此处不写入，避免污染主签到结果。
+    """
+    value = _current.get()
+    if value and value.get("task") == task:
+        mark(state, reason)
+
+
 def mark(state="success", reason="ok"):
     if value := _current.get():
         part = value["active"]

@@ -11,7 +11,11 @@ from .logging_utils import RedactingFormatter
 from . import results
 from .storage import atomic_json
 
-MODULES = {"sign": "cmcc_sign", "wed": "cmcc_wed", "rate": "cmcc_rate", "fee": "cmcc_fee", "seckill": "cmcc_seckill"}
+MODULES = {
+    "sign": "cmcc_sign", "wed": "cmcc_wed", "rate": "cmcc_rate", "fee": "cmcc_fee",
+    "seckill": "cmcc_seckill", "seed": "cmcc_seed", "gold": "cmcc_gold",
+    "liaoning": "liaoning.liaoning",
+}
 
 
 def task_args(task, path, options, dry_run, settings=None):

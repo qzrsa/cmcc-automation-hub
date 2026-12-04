@@ -8,6 +8,8 @@
   "activity_id": "1021122301",
   "channel_id": "P00000109876",
   "fee_session_cookie": "",
+  "session_template": {},
+  "coc3_ticket": "",
   "serverchan_sendkey": "",
   "bark_url": "",
   "webhook_url": "",

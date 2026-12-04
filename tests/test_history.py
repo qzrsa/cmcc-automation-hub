@@ -324,11 +324,12 @@ class HistoryViewTests(unittest.TestCase):
 
     def test_client_batch_plan_only_contains_daily_tasks(self):
         from cmcc_app.models import BATCH_TASKS
-        match = re.search(r"const taskOrder = \[([^\]]+)\]", self.script)
+        match = re.search(r"const batchTaskOrder = \[([^\]]+)\]", self.script)
+        self.assertIsNotNone(match, "缺少 batchTaskOrder 声明")
         keys = [item.strip().strip('"') for item in match.group(1).split(",") if item.strip()]
         self.assertEqual(keys, list(BATCH_TASKS))
         plan = self.script.split("function planFor(account, mode) {", 1)[1].split("function planCounts", 1)[0]
-        self.assertIn("for (const task of taskOrder)", plan)
+        self.assertIn("for (const task of batchTaskOrder)", plan)
         self.assertNotIn("taskKeys", plan)
         self.assertIn("秒杀不参与一键执行", self.script)
 

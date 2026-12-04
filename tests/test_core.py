@@ -236,7 +236,8 @@ class ConfigTests(unittest.TestCase):
             "rate": {"enabled": True, "time": "10:00", "frequency": "weekly", "weekdays": [0, 2]},
             "fee": {"enabled": True, "time": "09:30"},
         }})
-        self.assertEqual(sorted(account["schedules"]), ["fee", "rate", "seckill", "sign", "wed"])
+        self.assertEqual(sorted(account["schedules"]),
+                         ["fee", "gold", "liaoning", "rate", "seckill", "seed", "sign", "wed"])
         self.assertTrue(account["schedules"]["rate"]["enabled"])
         self.assertEqual(account["schedules"]["rate"]["weekdays"], [0, 2])
         self.assertFalse(account["schedules"]["sign"]["enabled"])

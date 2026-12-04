@@ -10,6 +10,10 @@ config/*.json
 config.json
 config2.json
 .cmcc_jwt_cache*.json
+.cmcc_session_*.json
+.cmcc_mint_*.json
+.cmcc_flow_state_*.json
+.cmcc_seed_state_*.json
 *.log
 *.sqlite3*
 test-results/

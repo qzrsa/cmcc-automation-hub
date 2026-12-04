@@ -3,5 +3,10 @@
 !cmcc_*.py
 !cmcc_app/
 !cmcc_app/**
+!liaoning/
+!liaoning/**
+!fixtures/
+!fixtures/**
+!flow.js
 **/__pycache__/
 **/*.pyc

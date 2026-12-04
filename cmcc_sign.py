@@ -74,6 +74,10 @@ LOCAL_HOSTNAMES = {
 
 log = logging.getLogger("cmcc_sign")
 
+# 登录失败状态挂在 Config 实例上（_login_dead），而非模块全局变量：
+# 一轮脚本可能为多个活动各换一次票据，失败后不再重复登录可避免行为风控；
+# 同时不同账号/不同轮次互不残留（网页调度在同一进程里复用模块）。
+
 
 class LegacyTLSAdapter(HTTPAdapter):
     """wx.10086.cn 前端网关只接受老式 TLS 套件（如 ECDHE-RSA-AES128-SHA），
@@ -156,6 +160,20 @@ class Config:
         self.webhook_token = env.get("CMCC_WEBHOOK_TOKEN", file_cfg.get("webhook_token", ""))
         self.fee_session_cookie = env.get("CMCC_FEE_SESSION", file_cfg.get("fee_session_cookie", ""))
         self.fee_prov_code = env.get("CMCC_FEE_PROV", file_cfg.get("fee_prov_code") or self.province_code)
+        # 供 --seed / --gold 转交同一份配置（含可选凭证）
+        self.config_path = str(path) if path else ""
+        # autoLogin 明文模板：抓包一次后用 cmcc_session.py --print-template 导出。
+        # app_token 的 JSESSIONID 闲置会被回收，模板可让脚本现签新会话自动恢复。
+        template = file_cfg.get("session_template")
+        self.session_template = template if isinstance(template, dict) else {}
+        env_template = env.get("CMCC_SESSION_TEMPLATE", "")
+        if env_template:
+            try:
+                parsed = json.loads(env_template)
+                if isinstance(parsed, dict):
+                    self.session_template = parsed
+            except ValueError:
+                log.warning("CMCC_SESSION_TEMPLATE 不是合法 JSON，已忽略")
 
     @property
     def act_url(self) -> str:
@@ -228,6 +246,47 @@ def save_jwt_cache(cfg: Config, jwt: str | None):
         log.warning("JWT 缓存保存失败，请检查 CMCC_DATA_DIR 的目录权限")
 
 
+def _app_token_login(s: requests.Session, login_url: str, base_body: dict, token: str) -> dict:
+    """appTokenLogin：用票据换取活动会话。token 即 app_token 形态的 cookie 串。"""
+    try:
+        r = s.post(login_url, json={**base_body, "jwtToken": None, "token": token}, timeout=30)
+        return r.json()
+    except ValueError:
+        return {}
+
+
+def _mint_fresh_session(cfg: Config) -> str | None:
+    """用 autoLogin 现签新会话，替代闲置后被回收的 app_token。
+
+    优先读本地 profile；无 profile 时用配置里的 session_template（CI/网页由
+    Secret 或账号配置提供）。缺失或失败返回 None，由调用方决定如何回退。
+    """
+    try:
+        import cmcc_session
+    except ImportError:
+        return None
+    profile = None
+    try:
+        profile = cmcc_session.load_profile(cfg.phone[-4:] if cfg.phone else "")
+    except SystemExit:
+        pass
+    template = getattr(cfg, "session_template", None)
+    if profile is None and template:
+        profile = {
+            "url": "https://client.app.coc.10086.cn" + cmcc_session.REFRESH_PATH,
+            "cookie": "", "template": template,
+            "xk": template.get("xk", ""), "phone": getattr(cfg, "phone", ""),
+        }
+    if not profile:
+        log.info("无会话模板（先抓包一次并用 cmcc_session.py --har 存 profile），无法自动续期")
+        return None
+    cookie = cmcc_session.mint_cookie(profile)
+    hint = cmcc_session.last_error_hint()
+    if not cookie and "风控" in hint:
+        cfg._login_dead = hint
+    return cookie
+
+
 def exchange_session(cfg: Config, act_url: str | None = None) -> tuple[requests.Session, str]:
     """走 SSO 换取活动会话（QWHD_SESSION_TOKEN 落在 session cookie 里）。
 
@@ -243,6 +302,9 @@ def exchange_session(cfg: Config, act_url: str | None = None) -> tuple[requests.
     - 因此优先用缓存 jwt 免票据续期，app_token 仅在 jwt 缺失/失效时作引导兜底；
     - 每次登录响应都会重签 jwt，总是回写缓存保持最新。
     """
+    if getattr(cfg, "_login_dead", ""):
+        raise RuntimeError(f"本轮登录失败过，跳过重复登录：{cfg._login_dead}")
+
     s = requests.Session()
     # 直连：不继承系统/环境变量代理，避免本机抓包工具的 MITM 证书干扰 SSL 验证
     s.trust_env = False
@@ -285,8 +347,20 @@ def exchange_session(cfg: Config, act_url: str | None = None) -> tuple[requests.
 
     # ③ 回落：app_token 引导登录（首次配置或 jwt 失效后）
     if resp is None:
-        r = s.post(login_url, json={**base_body, "jwtToken": None, "token": cfg.app_token}, timeout=30)
-        resp = r.json()
+        resp = _app_token_login(s, login_url, base_body, cfg.app_token)
+        if resp.get("code") != "SUCCESS":
+            # app_token 的 JSESSIONID 闲置会被回收；autoLogin 可现签新会话绕过
+            fresh = _mint_fresh_session(cfg)
+            if fresh:
+                log.info("app_token 会话已过期，用 autoLogin 现签新会话重试")
+                resp = _app_token_login(s, login_url, base_body, fresh)
+                if resp.get("code") == "SUCCESS":
+                    cfg.app_token = fresh  # 本轮后续活动直接复用，少打一次失败登录
+                    try:
+                        import cmcc_session
+                        cmcc_session.note_session_ok(cfg.phone)
+                    except ImportError:
+                        pass
         if resp.get("code") != "SUCCESS":
             message = str(resp.get("msg") or "").lower()
             if (any(word in message for word in ("token", "jwt", "凭证", "票据", "会话", "登录", "认证"))
@@ -294,10 +368,18 @@ def exchange_session(cfg: Config, act_url: str | None = None) -> tuple[requests.
                 task_result.auth(False)
             else:
                 task_result.mark("failed", "login")
-            # App 票据失效是脚本唯一的"需要人工介入"场景
+            cfg._login_dead = f"{resp.get('code')} {resp.get('msg')}"
+            hint = ""
+            try:
+                import cmcc_session
+                hint = cmcc_session.last_error_hint()
+            except ImportError:
+                pass
+            advice = ("等待静默期结束后再试，此时重新抓包无用" if "风控" in hint
+                      else "app_token 失效且自动续期未成功，请重新抓包更新凭证")
             raise RuntimeError(
                 f"appTokenLogin 失败: {resp.get('code')} {resp.get('msg')} —— "
-                "通常是 app_token 过期，请重新抓包更新凭证"
+                + (f"{hint}；" if hint else "") + advice
             )
 
     data = resp["data"]
@@ -550,10 +632,25 @@ def notify(cfg: Config, title: str, detail: str):
             log.warning("[通知] %s 发送失败：%s", result["channel"], result["message"])
 
 
+def summarize(lines: list[str]) -> str:
+    """推送只发摘要：签到结果 + 到账奖品 + 异常，完整清单留在日志里。
+
+    全量 lines 可能上万字符，Bark 截断到 3800 仍会 413，手机上也没人读。
+    """
+    if not lines:
+        return "（无输出）"
+    keep = [lines[0]]
+    keep += [line for line in lines[1:]
+             if "领到" in line or "领取成功" in line or "兑换成功" in line]
+    keep += [line for line in lines[1:] if "失败" in line or "执行异常" in line]
+    return "\n".join(keep) + "\n（完整清单见日志）"
+
+
 # ---------------------------------------------------------------- 主流程
 
 def run(cfg: Config, dry_run: bool, claim: bool = True, tasks: bool = False,
-        games: bool = False, wed: bool = False) -> int:
+        games: bool = False, wed: bool = False, seed: bool = False,
+        gold: bool = False) -> int:
     today = datetime.now().strftime("%Y%m%d")
 
     # 重建会话的兜底：第一次失败若是会话问题，重建后再试一次
@@ -682,10 +779,47 @@ def run(cfg: Config, dry_run: bool, claim: bool = True, tasks: bool = False,
             except Exception as e:
                 lines.append(f"[拼图] 失败: {e}")
 
+    # AI豆苗养成记（可选模块 cmcc_seed.py，独立 ticket 鉴权）
+    seed_failed = False
+    if seed:
+        try:
+            import cmcc_seed
+        except ImportError:
+            lines.append("[AI豆苗] 未找到 cmcc_seed.py，已跳过")
+        else:
+            try:
+                rc, detail = cmcc_seed.run(
+                    cfg.config_path or "config.json",
+                    dry_run=dry_run, notify_result=False)
+                for line in detail.splitlines():
+                    lines.append(f"[AI豆苗] {line}")
+                if rc != 0:
+                    seed_failed = True
+                    lines.append("[AI豆苗] 执行异常（凭证可能已失效，详见日志）")
+            except Exception as e:
+                seed_failed = True
+                lines.append(f"[AI豆苗] 失败: {e}")
+
+    # AI豆兑换话费券（可选模块 cmcc_gold.py，与主脚本共用会话）
+    if gold:
+        try:
+            import cmcc_gold
+        except ImportError:
+            lines.append("[AI豆兑换] 未找到 cmcc_gold.py，已跳过")
+        else:
+            try:
+                _, detail = cmcc_gold.run(
+                    cfg.config_path or "config.json",
+                    dry_run=dry_run, notify_result=False)
+                for line in detail.splitlines():
+                    lines.append(f"[AI豆兑换] {line}")
+            except Exception as e:
+                lines.append(f"[AI豆兑换] 失败: {e}")
+
     summary = "\n".join(lines)
     log.info("\n%s", summary)
-    notify_task(cfg, "移动签到通知", summary)
-    return 0
+    notify_task(cfg, "移动签到通知", summarize(lines))
+    return 1 if seed_failed else 0
 
 
 def main() -> int:
@@ -701,6 +835,10 @@ def main() -> int:
                         help="跑拓展活动：周六游戏中心/追剧/抽话费页的打卡+任务+抽奖（需 cmcc_extra.py）")
     parser.add_argument("--wed", action="store_true",
                         help="顺带跑周三充值日拼图抽奖（需 cmcc_wed.py）")
+    parser.add_argument("--seed", action="store_true",
+                        help="顺带跑 AI豆苗养成记（需 cmcc_seed.py）")
+    parser.add_argument("--gold", action="store_true",
+                        help="顺带兑换签到专属AI豆话费券（需 cmcc_gold.py，配 --tasks 攒豆后兑）")
     parser.add_argument("--delay", type=int, default=0, metavar="N", help="启动前随机延迟 0~N 秒")
     args = parser.parse_args()
 
@@ -722,7 +860,8 @@ def main() -> int:
 
     try:
         return run(cfg, dry_run=args.dry_run, claim=args.claim,
-                   tasks=args.tasks, games=args.games, wed=args.wed)
+                   tasks=args.tasks, games=args.games, wed=args.wed,
+                   seed=args.seed, gold=args.gold)
     except Exception as e:
         task_result.error(e)
         log.exception("执行失败: %s", e)

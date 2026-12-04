@@ -6,12 +6,15 @@ const state = { csrf: "", timezone: "Asia/Shanghai", accounts: [], runs: [], edi
   accountQuery: "", accountStatus: "", rerunTask: null, activities: [], editingActivity: null };
 const weekdayFullLabels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const labels = { queued: "等待执行", running: "正在执行", success: "执行完成", partial: "部分成功", failed: "执行失败", interrupted: "已停止" };
-const tasks = { sign: "每日签到", wed: "周三拼图", rate: "评价有礼", fee: "话费查询", seckill: "假期秒杀" };
-const taskOrder = ["sign", "wed", "rate", "fee"];          // 账号计划与一键执行范围（秒杀按活动独立管理）
-const taskKeys = ["sign", "wed", "rate", "fee", "seckill"];  // 完整任务类型，用于记录与单项执行
+const tasks = { sign: "每日签到", wed: "周三拼图", rate: "评价有礼", fee: "话费查询", seckill: "假期秒杀",
+  seed: "AI豆苗", gold: "AI豆兑券", liaoning: "辽宁领券" };
+const taskOrder = ["sign", "wed", "rate", "fee", "seed", "gold", "liaoning"]; // 账号计划行（秒杀由活动页管理）
+const batchTaskOrder = ["sign", "wed", "rate", "fee"];    // 一键执行范围，与后端 BATCH_TASKS 一致
+const taskKeys = ["sign", "wed", "rate", "fee", "seed", "gold", "liaoning", "seckill"]; // 记录与单项执行
 const weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"];
 const runTaskLabels = { sign: "每日签到（使用账号中保存的选项）", wed: "周三充值日拼图",
-  rate: "评价有礼（提交 10 分评价，不兑换）", fee: "话费余额查询", seckill: "假期秒杀（按场次自动等待并抢券）" };
+  rate: "评价有礼（提交 10 分评价，不兑换）", fee: "话费余额查询", seckill: "假期秒杀（按场次自动等待并抢券）",
+  seed: "AI豆苗养成记（签到/任务/领阳光值）", gold: "签到专属AI豆兑换话费券", liaoning: "辽宁移动充值先领券（抽奖）" };
 const defaultSchedule = { enabled: false, time: "08:23", frequency: "daily", weekdays: [] };
 const configFields = ["phone", "app_token", "province_code", "city_code", "serverchan_sendkey", "bark_url", "webhook_url", "webhook_token", "fee_session_cookie", "activity_id", "channel_id", "app_version_code", "carrier_operator"];
 const secretFields = ["app_token", "serverchan_sendkey", "bark_url", "webhook_url", "webhook_token", "fee_session_cookie"];
@@ -712,7 +715,7 @@ function taskMark(account, task) {
 function planFor(account, mode) {
   const schedules = accountSchedules(account);
   const rows = [];
-  for (const task of taskOrder) {
+  for (const task of batchTaskOrder) {
     if (mode === "enabled" && !schedules[task].enabled) continue;
     const mark = taskMark(account, task);
     const repeat = Boolean(mark.done) && mode === "all";

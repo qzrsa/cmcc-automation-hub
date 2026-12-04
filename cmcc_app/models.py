@@ -15,14 +15,18 @@ CONFIG_DEFAULTS = {
     "serverchan_sendkey": "", "bark_url": "", "webhook_url": "", "webhook_token": "",
 }
 OPTION_DEFAULTS = {"claim": True, "tasks": False, "games": False, "wed": False}
-TASKS = {"sign": "每日签到", "wed": "周三拼图", "rate": "评价有礼", "fee": "话费查询", "seckill": "假期秒杀"}
+TASKS = {
+    "sign": "每日签到", "wed": "周三拼图", "rate": "评价有礼", "fee": "话费查询",
+    "seckill": "假期秒杀", "seed": "AI豆苗", "gold": "AI豆兑券", "liaoning": "辽宁领券",
+}
 
 
 def utcnow():
     return datetime.now(timezone.utc)
 
 
-TASK_ORDER = ("sign", "wed", "rate", "fee", "seckill")
+# 新增活动可独立计划、手动执行；不进入「一键执行」批量范围，避免误消耗活动次数。
+TASK_ORDER = ("sign", "wed", "rate", "fee", "seed", "gold", "liaoning", "seckill")
 BATCH_TASKS = ("sign", "wed", "rate", "fee")
 RUN_STATUSES = ("queued", "running", "success", "partial", "failed", "interrupted")
 RUN_SOURCES = ("manual", "schedule", "import")
